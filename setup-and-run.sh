@@ -108,7 +108,7 @@ sleep 10
 # Step 5: Create EventBridge Scheduler
 echo -e "\n${GREEN}[5/6] Creating EventBridge Scheduler: ${SCHEDULE_NAME}${NC}"
 
-# Create the schedule with rate(1 minute)
+# Create the schedule with rate(1 minute) - using dynamic scheduled time
 aws scheduler create-schedule \
     --name "${SCHEDULE_NAME}" \
     --schedule-expression "rate(1 minute)" \
@@ -116,7 +116,7 @@ aws scheduler create-schedule \
     --target "{
         \"Arn\": \"${QUEUE_ARN}\",
         \"RoleArn\": \"${ROLE_ARN}\",
-        \"Input\": \"{\\\"timestamp\\\": \\\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\\\", \\\"message\\\": \\\"Hello from EventBridge Scheduler!\\\"}\"
+        \"Input\": \"{\\\"scheduled_time\\\": \\\"<aws.scheduler.scheduled-time>\\\", \\\"execution_id\\\": \\\"<aws.scheduler.execution-id>\\\", \\\"message\\\": \\\"Hello from EventBridge Scheduler!\\\"}\"
     }"
 
 echo "Schedule created successfully"
@@ -139,11 +139,14 @@ echo -e "${BLUE}To cleanup resources later, run: ./cleanup.sh ${RESOURCE_FILE}${
 echo -e "\n${GREEN}[6/6] Starting SQS consumer...${NC}"
 echo -e "${BLUE}Waiting for messages (Press Ctrl+C to stop)...${NC}\n"
 
+# Create temp file for message counter
+COUNTER_FILE="/tmp/sqs-message-counter-${SUFFIX}.txt"
+echo "0" > "${COUNTER_FILE}"
+
 # Trap to handle cleanup on exit
-trap 'echo -e "\n${BLUE}Consumer stopped. Resources are still running.${NC}"; exit 0' INT TERM
+trap 'echo -e "\n${BLUE}Consumer stopped. Resources are still running.${NC}"; rm -f "${COUNTER_FILE}"; exit 0' INT TERM
 
 # Consumer loop
-MESSAGE_COUNT=0
 while true; do
     # Receive messages from queue (long polling with 20 second wait)
     MESSAGES=$(aws sqs receive-message \
@@ -156,7 +159,10 @@ while true; do
     if echo "${MESSAGES}" | jq -e '.Messages' > /dev/null 2>&1; then
         # Process each message
         echo "${MESSAGES}" | jq -c '.Messages[]' | while read -r message; do
-            MESSAGE_COUNT=$((MESSAGE_COUNT + 1))
+            # Increment counter from file
+            CURRENT_COUNT=$(cat "${COUNTER_FILE}")
+            MESSAGE_COUNT=$((CURRENT_COUNT + 1))
+            echo "${MESSAGE_COUNT}" > "${COUNTER_FILE}"
             
             # Extract message body and receipt handle
             BODY=$(echo "${message}" | jq -r '.Body')
